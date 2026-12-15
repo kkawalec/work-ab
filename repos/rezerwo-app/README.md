@@ -106,7 +106,7 @@ There is no real sign-in. Set the user with the `X-User-Id` request header or wi
 
 | Method and path | Access |
 |---|---|
-| `GET /offices`, `GET /rooms?officeId=`, `GET /rooms/{id}/availability?date=` | Anyone |
+| `GET /offices`, `GET /rooms?officeId=&equipment=`, `GET /rooms/{id}/availability?date=` | Anyone. `GET /rooms` returns `weekly_booking_count` per active room: confirmed bookings starting in the office's current week (Monday 06:00 local time, inclusive, to the next Monday 06:00, exclusive). Only administrators and the manager of the room's office get a number; everyone else, including anonymous callers, gets `null` |
 | `POST /bookings`, `GET /bookings?mine=true`, `GET /bookings/{id}`, `PUT /bookings/{id}`, `DELETE /bookings/{id}` | Signed-in users, subject to the rules |
 | `POST /admin/rooms`, `PUT /admin/rooms/{id}` | Office managers, administrators |
 | `POST /billing/{yyyy-MM}/run`, `GET /billing/{yyyy-MM}` | Administrators |

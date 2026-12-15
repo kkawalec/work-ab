@@ -8,7 +8,7 @@ using Rezerwo.Finance.Weeks;
 namespace Rezerwo.Api.Rooms;
 
 [ApiController, Route("rooms")]
-public class RoomsController(Db db) : ControllerBase
+public class RoomsController(Db db, TimeProvider time) : ControllerBase
 {
     [HttpGet]
     public async Task<IEnumerable<Room>> List(
@@ -18,11 +18,12 @@ public class RoomsController(Db db) : ControllerBase
     {
         await using var c = db.Open();
         var rows = await c.QueryAsync<RoomRow>(
-            "SELECT id,office_id,name,capacity,hourly_rate_minor,equipment,is_active "
-                + "FROM rooms WHERE (@officeId IS NULL OR office_id=@officeId) AND is_active=1",
+            "SELECT r.id,r.office_id,r.name,r.capacity,r.hourly_rate_minor,r.equipment,r.is_active,"
+                + "o.time_zone FROM rooms r LEFT JOIN offices o ON o.id=r.office_id "
+                + "WHERE (@officeId IS NULL OR r.office_id=@officeId) AND r.is_active=1",
             new { officeId }
         );
-        return rows.Select(r => new
+        var rooms = rows.Select(r => new
             {
                 r,
                 Equipment = JsonSerializer.Deserialize<string[]>(r.equipment ?? "[]")
@@ -32,16 +33,53 @@ public class RoomsController(Db db) : ControllerBase
                 equipment is null
                 || r.Equipment.Contains(equipment, StringComparer.OrdinalIgnoreCase)
             )
-            .Select(r => new Room(
-                r.r.id,
-                r.r.office_id,
-                r.r.name,
-                r.r.capacity,
-                r.r.hourly_rate_minor,
-                r.Equipment.Length > 0 ? r.Equipment : null,
-                r.r.is_active != 0
-            ));
+            .ToList();
+
+        var counts = new Dictionary<int, int>();
+        var now = time.GetUtcNow();
+        foreach (
+            var office in rooms
+                .Select(r => r.r)
+                .Where(r => r.time_zone is not null && CanSeeWeeklyCount(r.office_id))
+                .GroupBy(r => (r.office_id, r.time_zone))
+        )
+        {
+            var (start, end) = WeeklyBookingWindow.ForOffice(
+                now,
+                TimeZoneInfo.FindSystemTimeZoneById(office.Key.time_zone!)
+            );
+            var roomIds = office.Select(r => r.id).ToArray();
+            foreach (
+                var row in await c.QueryAsync<WeeklyCountRow>(
+                    "SELECT room_id,COUNT(*) n FROM bookings WHERE status='confirmed' "
+                        + "AND starts_at_utc >= @start AND starts_at_utc < @end "
+                        + "AND room_id IN @roomIds GROUP BY room_id",
+                    new { start, end, roomIds }
+                )
+            )
+                counts[(int)row.room_id] = (int)row.n;
+            foreach (var id in roomIds)
+                counts.TryAdd(id, 0);
+        }
+
+        return rooms.Select(r => new Room(
+            r.r.id,
+            r.r.office_id,
+            r.r.name,
+            r.r.capacity,
+            r.r.hourly_rate_minor,
+            r.Equipment.Length > 0 ? r.Equipment : null,
+            r.r.is_active != 0,
+            counts.TryGetValue(r.r.id, out var count) ? count : null
+        ));
     }
+
+    // Weekly counts are visible to administrators and to the manager of the room's office.
+    private bool CanSeeWeeklyCount(int officeId) =>
+        User.IsInRole("admin")
+        || User.IsInRole("office_manager")
+            && int.TryParse(User.FindFirst("office_id")?.Value, out var ownOffice)
+            && ownOffice == officeId;
 
     [HttpGet("{id:int}/availability")]
     public async Task<IActionResult> Availability(int id, [FromQuery] DateOnly date)
@@ -82,5 +120,8 @@ file sealed record RoomRow(
     int capacity,
     int hourly_rate_minor,
     string? equipment,
-    int is_active
+    int is_active,
+    string? time_zone
 );
+
+file sealed record WeeklyCountRow(long room_id, long n);
