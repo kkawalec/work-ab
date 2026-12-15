@@ -10,6 +10,7 @@
 
 - **Widoczność licznika (2026-12-15):** `weekly_booking_count` widzi tylko office manager biura, w którym jest sala, oraz administrator (REZ-100, reguła 9). Pozostali dostają `null`. `GET /rooms` zostaje dostępne dla wszystkich. Decyzję podjęła uczestniczka.
 - **Test e2e (2026-12-15):** REZ-101 nie zmienia `../rezerwo-e2e/tests/api-rooms.spec.ts`, choć test sprawdza dokładną listę kluczy sali i po dodaniu `weekly_booking_count` nie przejdzie. Aktualizacja e2e to osobne zadanie. Decyzję podjęła uczestniczka.
+- **Nazwa pola (2026-12-15):** zostaje `weekly_booking_count`, mimo że `../rezerwo-reports/definicje.md:21-23` wymaga `bookings_in_week` dla API. Rozbieżność nazwy z raportem jest świadoma. Decyzję podjęła uczestniczka.
 
 ## Acceptance criteria (refined)
 

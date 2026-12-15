@@ -121,6 +121,7 @@ Uruchomienie: `./check.sh api`.
 
 ## Ryzyka i otwarte kwestie
 
+- **Nazwa pola:** `../rezerwo-reports/definicje.md:21-23` wymaga dla API nazwy `bookings_in_week`. Decyzja uczestniczki (2026-12-15): zostaje `weekly_booking_count`, a rozbieżność z raportem jest świadoma.
 - **Znany skutek:** `../rezerwo-e2e/tests/api-rooms.spec.ts:14-22` oczekuje dokładnej listy kluczy sali i po tej zmianie nie przejdzie. Decyzja uczestniczki (2026-12-15): REZ-101 nie zmienia `rezerwo-e2e`. Aktualizacja kontraktu w e2e to osobne zadanie.
 - Rozbieżność z `rezerwo-reports` i `OccupancyWindow` (00:00 vs 06:00) — świadomie poza zakresem, ale REZ-100 zapowiada później „zgodność z raportem tygodniowym”. Do rozstrzygnięcia w tamtym zadaniu.
 - `TimeZoneInfo.FindSystemTimeZoneById` z identyfikatorami IANA wymaga danych ICU/tzdata w środowisku uruchomieniowym — `Availability` już na tym polega, więc bez nowego ryzyka.
