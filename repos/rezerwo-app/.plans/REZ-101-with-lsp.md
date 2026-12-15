@@ -100,6 +100,26 @@ Przypadki testowe:
 
 Uruchomienie: `./check.sh api`.
 
+## Poprawki po analizie wpływu (2026-12-15, `impact-parallel.md`)
+
+Wiążą przy implementacji; mają pierwszeństwo przed krokami wyżej, jeśli są sprzeczne.
+
+1. **Kolumny w SQL listy muszą być kwalifikowane.** `offices` ma też `id` i `name`, więc po `JOIN` zapytanie `SELECT id,office_id,name,...` kończy się błędem „ambiguous column name” (500). Użyć `r.id, r.office_id, r.name, r.capacity, r.hourly_rate_minor, r.equipment, r.is_active, o.time_zone` oraz `r.office_id=@officeId`, `r.is_active=1`; kolejność zgodna z `RoomRow`.
+2. **`LEFT JOIN offices`** (nie INNER). Klucze obce są włączone tylko przy migracji (`Db.cs:65`), a `AdminRoomsController.Create` nie sprawdza istnienia biura — sala bez biura ma zostać na liście jak dotąd. `time_zone` w `RoomRow` jako `string?`; dla takiej sali licznik `null` u każdego.
+3. **Uprawnienia: najpierw rola `admin`** (bez porównania biura — admin ma `office_id=1`), potem `office_manager` z `int.TryParse` claimu `office_id` (wzorzec `AdminRoomsController.cs:64-67`). Pracownik, nieuwierzytelniony, nieprawidłowy lub nieznany `X-User-Id` → `null`, status 200, bez zapytania o rezerwacje.
+4. **Zliczanie: osobne zapytanie dla każdego biura** z uprawnieniem i salami w wyniku (granice różnią się per strefa). `COUNT(*)` czytać jako `long`.
+5. **Dodatkowe testy:**
+   - kontrakt kluczy `GET /rooms`: dokładnie `capacity, equipment, hourly_rate_minor, id, is_active, name, office_id, weekly_booking_count`;
+   - `ValueKind == Null` dla pracownika (klucz obecny);
+   - `X-User-Id: abc` i `X-User-Id: 999` → 200, wszystkie liczniki `null`;
+   - manager WAW (`7`) z `?officeId=2` → same `null`;
+   - `?officeId=1&equipment=wideokonferencja` (admin) → sale 1, 2, 4 z licznikami;
+   - sala nieaktywna (6) z rezerwacją w bieżącym tygodniu nie pojawia się na liście;
+   - `WeeklyBookingWindow` dla tygodni przechodzących przez zmianę czasu, Warszawa i Lizbona: 23–30.03.2026 i 19–26.10.2026 (start/koniec w UTC wyliczone z `TimeZoneInfo`, długość 167 h / 169 h);
+   - test HTTP z zegarem ustawionym na pon. 05:59:59 i 06:00:00 czasu Warszawy (zmiana bieżącego tygodnia).
+6. **Dokumentacja:** w `README.md` (tabela „Main endpoints”, wiersz `GET /rooms`) opisać pole `weekly_booking_count` i regułę `null`.
+7. **Nie zmieniać:** `rezerwo-e2e`, `rezerwo-reports`, `web/` (w tym znanej usterki `mapRoom`), `OccupancyWindow`, `Availability`, `Billing`, uwierzytelniania.
+
 ## Kryteria akceptacji (poprawione)
 
 - `GET /rooms` zwraca `weekly_booking_count` dla każdej aktywnej sali; liczba dla admina i managera biura sali, `null` dla pozostałych.
