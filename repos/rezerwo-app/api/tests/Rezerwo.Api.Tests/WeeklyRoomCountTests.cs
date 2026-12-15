@@ -239,15 +239,102 @@ public sealed class WeeklyRoomCountTests
             Assert.That(slot.TryGetProperty("weekly_booking_count", out _), Is.False);
     }
 
+    // Regression (B1): an office whose current week has no confirmed bookings must yield 0,
+    // not a server error.
+    [Test]
+    public async Task Fresh_seed_gives_zero_for_office_without_bookings_this_week()
+    {
+        using var app = StartEmpty();
+        using var client = app.CreateClient();
+
+        // Default clock 2026-12-01T09:00Z: Warsaw rooms 1-5 have four seeded bookings each
+        // on 2-6 December; Lisbon has none this week.
+        Assert.That(
+            await CountsAsync(client, "/rooms", Admin),
+            Is.EqualTo(
+                new Dictionary<int, int?>
+                {
+                    [1] = 4,
+                    [2] = 4,
+                    [3] = 4,
+                    [4] = 4,
+                    [5] = 4,
+                    [7] = 0,
+                    [8] = 0,
+                    [9] = 0,
+                }
+            )
+        );
+        Assert.That(
+            await CountsAsync(client, "/rooms", LisbonManager),
+            Is.EqualTo(
+                new Dictionary<int, int?>
+                {
+                    [1] = null,
+                    [2] = null,
+                    [3] = null,
+                    [4] = null,
+                    [5] = null,
+                    [7] = 0,
+                    [8] = 0,
+                    [9] = 0,
+                }
+            )
+        );
+    }
+
+    [Test]
+    public async Task Admin_gets_zero_for_every_room_when_week_is_empty()
+    {
+        using var app = StartEmpty(Wednesday);
+        using var client = app.CreateClient();
+
+        Assert.That(
+            await CountsAsync(client, "/rooms", Admin),
+            Is.EqualTo(AdminCounts.ToDictionary(kv => kv.Key, _ => (int?)0))
+        );
+    }
+
+    [Test]
+    public async Task Warsaw_manager_gets_zero_in_new_empty_week()
+    {
+        using var app = StartEmpty(DateTimeOffset.Parse("2026-03-30T04:00:00Z"));
+        await InsertBookingAsync(app, 2, "2026-03-25T10:00:00Z", "2026-03-25T11:00:00Z", "confirmed");
+        using var client = app.CreateClient();
+
+        Assert.That(
+            await CountsAsync(client, "/rooms", WarsawManager),
+            Is.EqualTo(
+                new Dictionary<int, int?>
+                {
+                    [1] = 0,
+                    [2] = 0,
+                    [3] = 0,
+                    [4] = 0,
+                    [5] = 0,
+                    [7] = null,
+                    [8] = null,
+                    [9] = null,
+                }
+            )
+        );
+    }
+
+    [Test]
+    public async Task Equipment_filter_gives_zero_for_rooms_without_bookings()
+    {
+        using var app = StartEmpty(Wednesday);
+        using var client = app.CreateClient();
+
+        Assert.That(
+            await CountsAsync(client, "/rooms?equipment=Projektor", Admin),
+            Is.EqualTo(new Dictionary<int, int?> { [1] = 0, [7] = 0 })
+        );
+    }
+
     private static async Task<ApiFactory> StartAsync(DateTimeOffset now)
     {
-        var app = new ApiFactory();
-        // Start the host first so the seed uses the default clock (2026-12-01T09:00Z)
-        // and creates no bookings in the week of 23 November; only then move the clock.
-        using (app.CreateClient()) { }
-        app.Clock.AdjustTime(now);
-
-        await using var c = app.Services.GetRequiredService<Db>().Open();
+        var app = StartEmpty(now);
         var bookings = new (int Room, string Start, string End, string Status)[]
         {
             (1, "2026-11-23T04:59:00Z", "2026-11-23T05:29:00Z", "confirmed"), // Mon 05:59 WAW: previous week
@@ -261,25 +348,47 @@ public sealed class WeeklyRoomCountTests
             (7, "2026-11-30T05:30:00Z", "2026-11-30T06:00:00Z", "confirmed"), // next Mon 05:30 LIS: still in week
         };
         foreach (var b in bookings)
-        {
-            var start = Utc(b.Start);
-            await c.ExecuteAsync(
+            await InsertBookingAsync(app, b.Room, b.Start, b.End, b.Status);
+        return app;
+    }
+
+    // Starts the host with only the seed data; the seed uses the default clock
+    // (2026-12-01T09:00Z) and creates no bookings in the week of 23 November.
+    // The clock is moved only after the host has started.
+    private static ApiFactory StartEmpty(DateTimeOffset? now = null)
+    {
+        var app = new ApiFactory();
+        using (app.CreateClient()) { }
+        if (now is not null)
+            app.Clock.AdjustTime(now.Value);
+        return app;
+    }
+
+    private static async Task InsertBookingAsync(
+        ApiFactory app,
+        int room,
+        string startUtc,
+        string endUtc,
+        string status
+    )
+    {
+        await using var c = app.Services.GetRequiredService<Db>().Open();
+        var start = Utc(startUtc);
+        await c.ExecuteAsync(
                 "INSERT INTO bookings(room_id,organizer_id,cost_center_id,title,attendees_count,"
                     + "starts_at_utc,ends_at_utc,status,cost_minor,cancellation_fee_minor,"
                     + "created_at_utc,cancelled_at_utc) VALUES(@room,1,1,'REZ-101 test',1,@start,"
                     + "@end,@status,0,0,@created,@cancelled)",
-                new
-                {
-                    room = b.Room,
-                    start,
-                    end = Utc(b.End),
-                    status = b.Status,
-                    created = start.AddDays(-2),
-                    cancelled = b.Status == "cancelled" ? start.AddHours(-1) : (DateTime?)null,
-                }
-            );
-        }
-        return app;
+            new
+            {
+                room,
+                start,
+                end = Utc(endUtc),
+                status,
+                created = start.AddDays(-2),
+                cancelled = status == "cancelled" ? start.AddHours(-1) : (DateTime?)null,
+            }
+        );
     }
 
     private static DateTime Utc(string value) => DateTimeOffset.Parse(value).UtcDateTime;

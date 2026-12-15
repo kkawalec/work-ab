@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Dapper;
 using Microsoft.AspNetCore.Authorization;
@@ -49,15 +50,18 @@ public class RoomsController(Db db, TimeProvider time) : ControllerBase
                 TimeZoneInfo.FindSystemTimeZoneById(office.Key.time_zone!)
             );
             var roomIds = office.Select(r => r.id).ToArray();
+            // Read untyped rows: on an empty result Microsoft.Data.Sqlite cannot infer the
+            // COUNT(*) column type, so a typed projection would fail to materialize.
             foreach (
-                var row in await c.QueryAsync<WeeklyCountRow>(
+                IDictionary<string, object> row in await c.QueryAsync(
                     "SELECT room_id,COUNT(*) n FROM bookings WHERE status='confirmed' "
                         + "AND starts_at_utc >= @start AND starts_at_utc < @end "
                         + "AND room_id IN @roomIds GROUP BY room_id",
                     new { start, end, roomIds }
                 )
             )
-                counts[(int)row.room_id] = (int)row.n;
+                counts[Convert.ToInt32(row["room_id"], CultureInfo.InvariantCulture)] =
+                    Convert.ToInt32(row["n"], CultureInfo.InvariantCulture);
             foreach (var id in roomIds)
                 counts.TryAdd(id, 0);
         }
@@ -123,5 +127,3 @@ file sealed record RoomRow(
     int is_active,
     string? time_zone
 );
-
-file sealed record WeeklyCountRow(long room_id, long n);
